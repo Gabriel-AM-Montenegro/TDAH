@@ -36,9 +36,12 @@ function captureHomes() {
     if (captured.size) homes = captured;
 }
 
+// Respeta el orden en que el usuario guardó los favoritos (ese orden es el
+// que se ve en el menú). Descarta IDs desconocidos y repetidos.
 function sanitize(ids) {
     if (!Array.isArray(ids)) return [];
-    return SECTION_IDS.filter(id => ids.includes(id)).slice(0, MAX_FAVORITES);
+    const valid = ids.filter((id, index) => SECTION_IDS.includes(id) && ids.indexOf(id) === index);
+    return valid.slice(0, MAX_FAVORITES);
 }
 
 function readCache() {
@@ -91,6 +94,50 @@ function renderOptions() {
         note.textContent = `Llegaste al máximo de ${MAX_FAVORITES}. Destildá una para elegir otra.`;
         container.appendChild(note);
     }
+
+    renderOrderList(container);
+}
+
+// Lista "Orden en el menú" con botones ▲▼. Solo aparece con 2 o más favoritos.
+function renderOrderList(container) {
+    if (currentFavorites.length < 2) return;
+
+    const title = document.createElement('p');
+    title.className = 'nav-favorites-order-title';
+    title.textContent = 'Orden en el menú';
+    container.appendChild(title);
+
+    const list = document.createElement('ol');
+    list.className = 'nav-favorites-order';
+
+    currentFavorites.forEach((id, index) => {
+        const home = homes.get(id);
+        if (!home) return;
+        const name = home.button.textContent.trim();
+
+        const item = document.createElement('li');
+
+        const text = document.createElement('span');
+        text.textContent = name;
+        item.appendChild(text);
+
+        const makeButton = (symbol, label, offset, disabled) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'nav-favorite-move';
+            button.textContent = symbol;
+            button.setAttribute('aria-label', `${label}: ${name}`);
+            button.disabled = disabled || !settingsRef;
+            button.onclick = () => moveFavorite(id, offset);
+            return button;
+        };
+
+        item.appendChild(makeButton('▲', 'Subir', -1, index === 0));
+        item.appendChild(makeButton('▼', 'Bajar', 1, index === currentFavorites.length - 1));
+        list.appendChild(item);
+    });
+
+    container.appendChild(list);
 }
 
 export function applyNavFavorites(ids) {
@@ -106,7 +153,7 @@ export function applyNavFavorites(ids) {
         const home = homes.get(id);
         if (home) home.parent.appendChild(home.button);
     });
-    SECTION_IDS.filter(id => favorites.includes(id)).forEach(id => {
+    favorites.forEach(id => {
         const home = homes.get(id);
         if (home) container.appendChild(home.button);
     });
@@ -131,12 +178,8 @@ export function resetNavFavorites() {
     applyNavFavorites([]);
 }
 
-async function toggleFavorite(id, shouldBeFavorite) {
+async function saveFavorites(next) {
     if (!settingsRef) return;
-    const next = SECTION_IDS.filter(sectionId =>
-        sectionId === id ? shouldBeFavorite : currentFavorites.includes(sectionId)
-    ).slice(0, MAX_FAVORITES);
-
     try {
         // El onSnapshot de abajo aplica el cambio (también el optimista local),
         // y si el guardado falla lo revierte solo.
@@ -145,6 +188,23 @@ async function toggleFavorite(id, shouldBeFavorite) {
         console.error('Mi menú: Error al guardar:', error);
         showTempMessage('No se pudo guardar tu menú. Probá de nuevo.', 'error');
     }
+}
+
+function toggleFavorite(id, shouldBeFavorite) {
+    // Una sección nueva se suma al final; las demás conservan su lugar.
+    const next = shouldBeFavorite
+        ? [...currentFavorites.filter(sectionId => sectionId !== id), id]
+        : currentFavorites.filter(sectionId => sectionId !== id);
+    return saveFavorites(next.slice(0, MAX_FAVORITES));
+}
+
+function moveFavorite(id, offset) {
+    const from = currentFavorites.indexOf(id);
+    const to = from + offset;
+    if (from === -1 || to < 0 || to >= currentFavorites.length) return;
+    const next = [...currentFavorites];
+    [next[from], next[to]] = [next[to], next[from]];
+    return saveFavorites(next);
 }
 
 export function initNavFavorites(db, userId) {
