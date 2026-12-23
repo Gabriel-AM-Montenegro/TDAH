@@ -1,7 +1,7 @@
 {
   "name": "functions",
   "description": "Cloud Functions de NeuroKit: push real para recordatorios de Checklist y Pomodoro terminado.",
-  "engines": { "node": "20" },
+  "engines": { "node": "22" },
   "main": "index.js",
   "dependencies": {
     "firebase-admin": "^12.7.0",
