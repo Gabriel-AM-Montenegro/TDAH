@@ -102,8 +102,9 @@ service cloud.firestore {
   }
 
   function isValidPushToken(data) {
-    return data.keys().hasOnly(['createdAt', 'userAgent'])
+    return data.keys().hasOnly(['createdAt', 'userAgent', 'showDetail'])
       && data.keys().hasAll(['createdAt', 'userAgent'])
+      && (!('showDetail' in data) || data.showDetail is bool)
       && data.createdAt is timestamp
       && data.userAgent is string && data.userAgent.size() <= 500;
   }
@@ -147,11 +148,13 @@ service cloud.firestore {
         return request.auth != null && request.auth.uid == userId;
       }
 
-      // journal.js: solo se crean entradas, nunca se editan ni se borran.
+      // journal.js: las entradas no se editan. El borrado existe solo para que
+      // "Limpiar Todos los Datos" (main.js) pueda cumplir lo que promete.
       match /journalEntries/{entryId} {
         allow read: if isOwner();
         allow create: if isOwner() && isValidJournalEntry(request.resource.data);
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isOwner();
       }
 
       // checklist.js / trello.js (sincroniza tarjetas de Trello como ítems).
@@ -164,13 +167,13 @@ service cloud.firestore {
       // pomodoro.js: savePomodoroState() siempre hace un setDoc SIN merge
       // (reemplaza el documento entero) con estos 7 campos exactos.
       match /pomodoroSettings/current {
-        allow read: if isOwner();
+        allow read, delete: if isOwner();
         allow create, update: if isOwner() && isValidPomodoroSettings(request.resource.data);
       }
 
       // trello.js: setDoc sin merge, siempre estos 3 campos exactos.
       match /trelloConfig/settings {
-        allow read: if isOwner();
+        allow read, delete: if isOwner();
         allow create, update: if isOwner() && isValidTrelloConfig(request.resource.data);
       }
 
@@ -186,20 +189,20 @@ service cloud.firestore {
       // — cada uno escribe con merge:true, por eso ningún campo es
       // obligatorio acá.
       match /settings/appSettings {
-        allow read: if isOwner();
+        allow read, delete: if isOwner();
         allow create, update: if isOwner() && isValidAppSettings(request.resource.data);
       }
 
       // breathing.js: dos escrituras separadas con merge:true (pattern,
       // enabledOnBreak), tampoco hay campos obligatorios juntos.
       match /breathingSettings/current {
-        allow read: if isOwner();
+        allow read, delete: if isOwner();
         allow create, update: if isOwner() && isValidBreathingSettings(request.resource.data);
       }
 
       // points.js: siempre { total: increment(amount) }.
       match /points/current {
-        allow read: if isOwner();
+        allow read, delete: if isOwner();
         allow create, update: if isOwner() && isValidPoints(request.resource.data);
       }
 

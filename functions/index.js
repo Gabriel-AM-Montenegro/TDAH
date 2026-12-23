@@ -66,7 +66,9 @@ function todayDateStringInTimezone(timezone) {
 // Manda el push a todos los tokens guardados de ese usuario, y borra los
 // que Firebase reporte como inválidos/expirados (housekeeping, si no la
 // colección de tokens crece para siempre con dispositivos viejos).
-async function sendPushToUser(userId, title, body) {
+// `detailBody` (opcional) solo va a los dispositivos que activaron "Mostrar la
+// tarea en los avisos"; el resto recibe `body`.
+async function sendPushToUser(userId, title, body, detailBody) {
     const tokensRef = db
         .collection('artifacts').doc(PUBLIC_DATA_DOC_ID)
         .collection('users').doc(userId)
@@ -74,18 +76,25 @@ async function sendPushToUser(userId, title, body) {
     const tokensSnap = await tokensRef.get();
     if (tokensSnap.empty) return;
 
-    const tokens = tokensSnap.docs.map(d => d.id);
-    const response = await getMessaging().sendEachForMulticast({
-        tokens,
-        notification: { title, body },
+    const generic = [];
+    const detailed = [];
+    tokensSnap.docs.forEach(d => {
+        (detailBody && d.data().showDetail === true ? detailed : generic).push(d.id);
     });
 
     const deletions = [];
-    response.responses.forEach((r, i) => {
-        if (!r.success && ['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'].includes(r.error?.code)) {
-            deletions.push(tokensRef.doc(tokens[i]).delete());
-        }
-    });
+    for (const [tokens, text] of [[generic, body], [detailed, detailBody]]) {
+        if (!tokens.length) continue;
+        const response = await getMessaging().sendEachForMulticast({
+            tokens,
+            notification: { title, body: text },
+        });
+        response.responses.forEach((r, i) => {
+            if (!r.success && ['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'].includes(r.error?.code)) {
+                deletions.push(tokensRef.doc(tokens[i]).delete());
+            }
+        });
+    }
     await Promise.all(deletions);
 }
 
@@ -113,7 +122,8 @@ exports.checklistReminders = onSchedule('every 1 minutes', async () => {
             if (item.reminderTime !== hhmm) continue;
             if (item.lastReminderSentDate === today) continue;
 
-            await sendPushToUser(userId, '⏰ Recordatorio de tarea', item.text || 'Tenés una tarea pendiente.');
+            // Por defecto sin el texto de la tarea: se vería en la pantalla bloqueada.
+            await sendPushToUser(userId, '⏰ Recordatorio de tarea', 'Tenés una tarea pendiente.', item.text);
             await doc.ref.update({ lastReminderSentDate: today });
         }
     }

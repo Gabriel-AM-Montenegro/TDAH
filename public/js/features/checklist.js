@@ -5,7 +5,7 @@ import { collection, doc, addDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnaps
 import { publicDataDocId } from '../firebase.js';
 import { registerListener } from '../listeners.js';
 import { showTempMessage, showCustomConfirm, renderEmptyState, renderProgressSummary } from '../ui.js';
-import { isNotificationPermissionGranted } from '../notifications.js';
+import { isNotificationPermissionGranted, isTaskDetailEnabled } from '../notifications.js';
 import { playSound } from '../sound.js';
 import { startFocusOn } from './pomodoro.js';
 import { setMitsState } from './next-step.js';
@@ -397,7 +397,10 @@ export function initChecklist(db, userId) {
             if (firedRemindersToday.get(item.id) === todayStr) return;
             firedRemindersToday.set(item.id, todayStr);
             showTempMessage(`⏰ Recordatorio: ${item.text}`, 'info');
-            if (isNotificationPermissionGranted()) new Notification('⏰ Recordatorio de tarea', { body: item.text });
+            if (isNotificationPermissionGranted()) {
+                const body = isTaskDetailEnabled(userId) ? item.text : 'Tenés una tarea pendiente.';
+                new Notification('⏰ Recordatorio de tarea', { body });
+            }
         });
     };
 

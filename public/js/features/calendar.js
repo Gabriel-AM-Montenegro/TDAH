@@ -22,6 +22,10 @@ const DEFAULT_TOKEN_LIFETIME_MS = 55 * 60 * 1000; // asumido cuando no sabemos e
 let calendarAccessToken = null;
 let tokenClient = null;
 let refreshTimerId = null;
+let calendarOwnerUid = null;
+// Sube con cada reset: una renovación pedida antes no puede revivir el token.
+let calendarSession = 0;
+let refreshSession = 0;
 
 export function hasCalendarAccessToken() {
     return !!calendarAccessToken;
@@ -35,6 +39,7 @@ function getTokenClient() {
         client_id: GOOGLE_WEB_CLIENT_ID,
         scope: CALENDAR_API_SCOPE,
         callback: (tokenResponse) => {
+            if (refreshSession !== calendarSession) return;
             if (tokenResponse.error) {
                 console.error('[Calendar] No se pudo refrescar el token silenciosamente:', tokenResponse);
                 resetCalendarState();
@@ -58,6 +63,7 @@ function scheduleTokenRefresh(lifetimeMs) {
         const client = getTokenClient();
         if (client) {
             console.log('[Calendar] Refrescando token de Calendar en segundo plano...');
+            refreshSession = calendarSession;
             client.requestAccessToken({ prompt: '' });
         }
     }, delay);
@@ -65,7 +71,7 @@ function scheduleTokenRefresh(lifetimeMs) {
 
 function persistCalendarToken(token, expiresAt) {
     calendarAccessToken = token;
-    localStorage.setItem(CALENDAR_TOKEN_STORAGE_KEY, JSON.stringify({ token, expiresAt }));
+    localStorage.setItem(CALENDAR_TOKEN_STORAGE_KEY, JSON.stringify({ token, expiresAt, uid: calendarOwnerUid }));
 }
 
 export function wireCalendarButtons() {
@@ -92,7 +98,8 @@ export function wireCalendarButtons() {
     }
 }
 
-export function setCalendarAccessToken(token) {
+export function setCalendarAccessToken(token, uid) {
+    calendarOwnerUid = uid;
     persistCalendarToken(token, Date.now() + DEFAULT_TOKEN_LIFETIME_MS);
     scheduleTokenRefresh(DEFAULT_TOKEN_LIFETIME_MS);
 }
@@ -111,7 +118,7 @@ function waitForGis(timeoutMs = 8000, intervalMs = 200) {
     });
 }
 
-export async function restoreCalendarToken() {
+export async function restoreCalendarToken(uid) {
     const raw = localStorage.getItem(CALENDAR_TOKEN_STORAGE_KEY);
     if (!raw) {
         updateCalendarConnectionStatus(false);
@@ -127,6 +134,12 @@ export async function restoreCalendarToken() {
         return;
     }
 
+    // Los tokens guardados antes de este cambio no traen uid: se adoptan.
+    if (stored.uid && stored.uid !== uid) {
+        resetCalendarState();
+        return;
+    }
+    calendarOwnerUid = uid;
     const remainingMs = stored.expiresAt - Date.now();
     calendarAccessToken = stored.token;
     updateCalendarConnectionStatus(true);
@@ -145,6 +158,7 @@ export async function restoreCalendarToken() {
     }
     const client = getTokenClient();
     if (client) {
+        refreshSession = calendarSession;
         client.requestAccessToken({ prompt: '' });
     } else {
         resetCalendarState();
@@ -172,6 +186,8 @@ export function updateCalendarConnectionStatus(connected) {
 }
 
 export function resetCalendarState() {
+    calendarSession++;
+    calendarOwnerUid = null;
     calendarAccessToken = null;
     clearTimeout(refreshTimerId);
     localStorage.removeItem(CALENDAR_TOKEN_STORAGE_KEY);
@@ -225,6 +241,7 @@ export async function loadCalendarEvents() {
     }
 
     eventsList.innerHTML = '<li>Cargando eventos...</li>';
+    const session = calendarSession;
 
     try {
         const now = new Date();
@@ -255,6 +272,7 @@ export async function loadCalendarEvents() {
                 }
             }
         );
+        if (session !== calendarSession) return;
 
         if (!response.ok) {
             console.error('[Calendar] Error response:', await response.text());
@@ -271,6 +289,7 @@ export async function loadCalendarEvents() {
         }
 
         const data = await response.json();
+        if (session !== calendarSession) return;
         const events = data.items || [];
         console.log('[Calendar] Events received:', events);
 
@@ -290,6 +309,7 @@ export async function loadCalendarEvents() {
         setTodayCalendarEvents(remainingToday);
 
     } catch (err) {
+        if (session !== calendarSession) return;
         console.error('[Calendar] Error loading events:', err);
         eventsList.innerHTML = '<li>Error al cargar eventos.</li>';
         setTodayCalendarEvents([]);

@@ -450,9 +450,10 @@
         </div>
         <div class="config-step">
           <label for="token">Trello Token:</label>
-          <input type="text" id="token" placeholder="Tu token de Trello" />
-          <p class="help-text">Genera un token <a href="https://trello.com/power-ups/admin" target="_blank">aquí</a>
-            (haz clic en "Token" bajo tu API Key).</p>
+          <input type="password" id="token" placeholder="Tu token de Trello" autocomplete="off" />
+          <button type="button" id="trello-readonly-token-btn">Generar token de solo lectura</button>
+          <p class="help-text">Primero completá la API Key. NeuroKit solo necesita leer tu tablero: Trello te
+            muestra el token, copialo y pegalo acá.</p>
         </div>
         <div class="config-step">
           <label for="board-id">Trello Board ID:</label>
@@ -462,6 +463,19 @@
           </p>
         </div>
         <button id="save-trello-config-btn">Guardar Configuración de Trello</button>
+        <button type="button" id="disconnect-trello-btn" class="button-danger" hidden>Desconectar Trello</button>
+
+        <h3>Notificaciones</h3>
+        <div class="config-step">
+          <div class="config-row">
+            <label class="config-label">
+              <input type="checkbox" id="notify-detail-toggle">
+              Mostrar la tarea en los avisos
+            </label>
+          </div>
+          <p class="help-text">Apagado, el aviso solo dice que tenés una tarea pendiente. Encendido, el texto
+            puede verse en la pantalla bloqueada. Se elige en cada dispositivo.</p>
+        </div>
 
         <h3>Sonido</h3>
         <div class="config-step">

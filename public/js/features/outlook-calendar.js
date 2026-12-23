@@ -5,6 +5,7 @@
 // hace falta para Google/GIS, ver calendar.js).
 // =================================================================================
 import { showTempMessage, renderEmptyState } from '../ui.js';
+import { auth } from '../firebase.js';
 import { setTodayOutlookEvents } from './today-agenda.js';
 
 // Application (client) ID de la app registrada en Microsoft Entra ID
@@ -58,6 +59,21 @@ async function getMsalInstance() {
     return msalInstance;
 }
 
+// Qué cuenta de Microsoft eligió cada usuario de NeuroKit en este navegador.
+// MSAL guarda las cuentas sin saber nada de Firebase: sin esto, restaurar
+// "la primera" podía mostrarle a un usuario la agenda de otro.
+const linkKey = (uid) => `outlookAccountId:${uid}`;
+
+export async function forgetOutlookAccount(uid) {
+    if (!uid) return;
+    const accountId = localStorage.getItem(linkKey(uid));
+    localStorage.removeItem(linkKey(uid));
+    const instance = await getMsalInstance();
+    const account = instance?.getAllAccounts().find(a => a.homeAccountId === accountId);
+    // Borra los tokens locales; no cierra la sesión de Microsoft en otras apps.
+    if (account) await instance.clearCache({ account });
+}
+
 export function hasOutlookAccount() {
     return !!outlookAccount;
 }
@@ -93,6 +109,8 @@ export function resetOutlookState() {
 export function handleDisconnectOutlook() {
     // Igual que "Desconectar" en Google Calendar: solo saca el acceso de la
     // app, no cierra la sesión de Microsoft en el navegador.
+    forgetOutlookAccount(auth.currentUser?.uid)
+        .catch(error => console.warn('[Outlook] No se pudo borrar la cuenta:', error));
     resetOutlookState();
     showTempMessage('Desconectado de Outlook Calendar.', 'info');
 }
@@ -107,17 +125,18 @@ async function acquireTokenSilentOrNull(instance, account) {
     }
 }
 
-export async function restoreOutlookAccount() {
+export async function restoreOutlookAccount(uid) {
     if (!window.msal) await waitForMsal();
     const instance = await getMsalInstance();
     if (!instance) return;
 
-    const accounts = instance.getAllAccounts();
-    if (!accounts.length) {
+    const accountId = localStorage.getItem(linkKey(uid));
+    const account = instance.getAllAccounts().find(a => a.homeAccountId === accountId);
+    if (!account) {
         updateOutlookConnectionStatus(false);
         return;
     }
-    outlookAccount = accounts[0];
+    outlookAccount = account;
     updateOutlookConnectionStatus(true);
     loadOutlookEvents();
 }
@@ -132,8 +151,10 @@ export function wireOutlookButtons() {
                 return;
             }
             try {
-                const result = await instance.loginPopup({ scopes: OUTLOOK_API_SCOPES });
+                const result = await instance.loginPopup({ scopes: OUTLOOK_API_SCOPES, prompt: 'select_account' });
                 outlookAccount = result.account;
+                const uid = auth.currentUser?.uid;
+                if (uid) localStorage.setItem(linkKey(uid), result.account.homeAccountId);
                 updateOutlookConnectionStatus(true);
                 loadOutlookEvents();
                 showTempMessage('Conectado a Outlook Calendar.', 'success');
@@ -185,10 +206,13 @@ export async function loadOutlookEvents() {
     }
 
     eventsList.innerHTML = '<li>Cargando eventos...</li>';
+    // Si se desconecta mientras la consulta está en vuelo, se descarta.
+    const account = outlookAccount;
 
     try {
         const instance = await getMsalInstance();
-        const accessToken = await acquireTokenSilentOrNull(instance, outlookAccount);
+        const accessToken = await acquireTokenSilentOrNull(instance, account);
+        if (account !== outlookAccount) return;
         if (!accessToken) {
             showTempMessage('El acceso a Outlook expiró. Reconectá con Microsoft.', 'warning');
             resetOutlookState();
@@ -213,6 +237,7 @@ export async function loadOutlookEvents() {
                 Prefer: 'outlook.timezone="UTC"',
             },
         });
+        if (account !== outlookAccount) return;
 
         if (!response.ok) {
             console.error('[Outlook] Error response:', await response.text());
@@ -226,6 +251,7 @@ export async function loadOutlookEvents() {
         }
 
         const data = await response.json();
+        if (account !== outlookAccount) return;
         const events = data.value || [];
 
         eventsList.innerHTML = '';
@@ -243,6 +269,7 @@ export async function loadOutlookEvents() {
         setTodayOutlookEvents(remainingToday);
 
     } catch (err) {
+        if (account !== outlookAccount) return;
         console.error('[Outlook] Error loading events:', err);
         eventsList.innerHTML = '<li>Error al cargar eventos.</li>';
         setTodayOutlookEvents([]);

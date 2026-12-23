@@ -3,15 +3,49 @@
 // que llegan aunque la app esté cerrada (las Cloud Functions en functions/
 // son las que efectivamente los mandan; acá solo se registra el dispositivo).
 // =================================================================================
-import { doc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { getToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging.js";
+import { doc, setDoc, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { getToken, deleteToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-messaging.js";
 import { messaging, publicDataDocId } from '../firebase.js';
+import { isTaskDetailEnabled, setTaskDetailEnabled } from '../notifications.js';
+import { showTempMessage } from '../ui.js';
 
 // Clave pública VAPID del proyecto (Firebase Console → Project Settings →
 // Cloud Messaging → Web Push certificates). No es un secreto — identifica
 // al proyecto, no autoriza nada por sí sola — mismo criterio que el resto
 // de las claves públicas ya en el código (Google/Microsoft Client ID).
 const VAPID_KEY = 'BC8amjDsCr3SOKUxSzLBnVPeWxEnb6MJYVqKid3tHV1odzmDl2wxz_RAmehz73o4sVAzWat9xB07eiYe63ab80Y';
+
+const PUSH_TOKEN_KEY = 'pushTokenId';
+const UNLINK_TIMEOUT_MS = 3000;
+// Se activa al cerrar sesión: un registro que quedó a mitad de camino no debe
+// volver a asociar el dispositivo a la cuenta que está saliendo.
+let unlinking = false;
+
+const withTimeout = (promise) => Promise.race([
+    promise,
+    new Promise(resolve => setTimeout(resolve, UNLINK_TIMEOUT_MS))
+]);
+
+// Sin red igual se puede salir: la suscripción local se anula de todos modos,
+// así que el dispositivo deja de recibir aunque quede el documento en el server.
+export async function unlinkPushDevice(db, userId) {
+    unlinking = true;
+    document.getElementById('enable-push-btn')?.remove();
+    if (!messaging || !userId || !('serviceWorker' in navigator)) return;
+    try {
+        const token = localStorage.getItem(PUSH_TOKEN_KEY);
+        if (token) {
+            await withTimeout(deleteDoc(doc(db, 'artifacts', publicDataDocId, 'users', userId, 'pushTokens', token)));
+            localStorage.removeItem(PUSH_TOKEN_KEY);
+        }
+        await withTimeout(deleteToken(messaging).catch(error => console.warn('Push: deleteToken falló:', error)));
+        const registration = await navigator.serviceWorker.getRegistration();
+        const subscription = await registration?.pushManager.getSubscription();
+        if (subscription) await withTimeout(subscription.unsubscribe());
+    } catch (error) {
+        console.warn('Push: no se pudo desvincular el dispositivo:', error);
+    }
+}
 
 async function registerToken(db, userId) {
     try {
@@ -21,9 +55,15 @@ async function registerToken(db, userId) {
             console.warn('Push: getToken() devolvió vacío.');
             return;
         }
+        if (unlinking) return;
+        localStorage.setItem(PUSH_TOKEN_KEY, token);
 
         const tokenRef = doc(db, 'artifacts', publicDataDocId, 'users', userId, 'pushTokens', token);
-        await setDoc(tokenRef, { createdAt: serverTimestamp(), userAgent: navigator.userAgent }, { merge: true });
+        await setDoc(tokenRef, {
+            createdAt: serverTimestamp(),
+            userAgent: navigator.userAgent,
+            showDetail: isTaskDetailEnabled(userId)
+        }, { merge: true });
 
         const settingsRef = doc(db, 'artifacts', publicDataDocId, 'users', userId, 'settings', 'appSettings');
         const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -58,7 +98,28 @@ function showEnablePushButton(db, userId) {
     document.body.appendChild(btn);
 }
 
+// La elección viaja en el registro del dispositivo: Functions necesita saberla
+// para no mandar el texto a quien no lo pidió.
+function wireDetailToggle(db, userId) {
+    const toggle = document.getElementById('notify-detail-toggle');
+    if (!toggle) return;
+    toggle.checked = isTaskDetailEnabled(userId);
+    toggle.onchange = async () => {
+        setTaskDetailEnabled(userId, toggle.checked);
+        const token = localStorage.getItem(PUSH_TOKEN_KEY);
+        if (!token) return; // sin push en este dispositivo: solo aplica a los avisos locales
+        try {
+            const tokenRef = doc(db, 'artifacts', publicDataDocId, 'users', userId, 'pushTokens', token);
+            await updateDoc(tokenRef, { showDetail: toggle.checked });
+        } catch (error) {
+            console.warn('Push: no se pudo guardar la preferencia:', error);
+            showTempMessage('No se pudo guardar la preferencia. Probá de nuevo.', 'error');
+        }
+    };
+}
+
 export async function initPush(db, userId) {
+    wireDetailToggle(db, userId);
     if (!messaging) {
         console.warn('Push: "messaging" no inicializado (ver consola al cargar la app, buscar "getMessaging").');
         return;

@@ -1,10 +1,10 @@
 // =================================================================================
 // INTEGRACIÓN TRELLO
 // =================================================================================
-import { collection, doc, getDocs, setDoc, getDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { collection, doc, getDocs, setDoc, getDoc, deleteDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { publicDataDocId } from '../firebase.js';
 import { registerListener } from '../listeners.js';
-import { showTempMessage, mostrarSeccion, renderEmptyState, makeClickable } from '../ui.js';
+import { showTempMessage, showCustomConfirm, mostrarSeccion, renderEmptyState, makeClickable } from '../ui.js';
 import { setTodayTrelloCards } from './today-agenda.js';
 
 function isToday(dateStr) {
@@ -31,6 +31,9 @@ export function initTrello(db, userId) {
     if (!trelloApiKeyInput || !saveTrelloConfigBtn || !listaTareasUl || !trelloBoardLinkHeader) return;
 
     let boardUrl = '';
+    // El token guardado queda solo en memoria: no se vuelve a escribir en pantalla.
+    let savedToken = '';
+    const disconnectTrelloBtn = document.getElementById('disconnect-trello-btn');
 
     const renderTareasList = (container, cards, emptyMessage) => {
         if (!container) return;
@@ -122,9 +125,19 @@ export function initTrello(db, userId) {
         }
     };
 
+    const currentToken = () => trelloTokenInput.value.trim() || savedToken;
+
+    const showSavedState = () => {
+        trelloTokenInput.value = '';
+        trelloTokenInput.placeholder = savedToken
+            ? 'Token guardado. Dejalo vacío para conservarlo.'
+            : 'Tu token de Trello';
+        if (disconnectTrelloBtn) disconnectTrelloBtn.hidden = !savedToken;
+    };
+
     const probarConexionTrello = async () => {
         const apiKey = trelloApiKeyInput.value.trim();
-        const token = trelloTokenInput.value.trim();
+        const token = currentToken();
         const boardId = trelloBoardIdInput.value.trim();
         if (!apiKey || !token || !boardId) {
             trelloStatusDiv.textContent = '❌ Configuración incompleta';
@@ -153,10 +166,13 @@ export function initTrello(db, userId) {
         if (docSnap.exists()) {
             const config = docSnap.data();
             trelloApiKeyInput.value = config.apiKey || '';
-            trelloTokenInput.value = config.token || '';
+            savedToken = config.token || '';
+            showSavedState();
             trelloBoardIdInput.value = config.boardId || '';
             probarConexionTrello();
         } else {
+            savedToken = '';
+            showSavedState();
             cargarTareasTrello();
         }
     });
@@ -164,7 +180,7 @@ export function initTrello(db, userId) {
 
     saveTrelloConfigBtn.onclick = async () => {
         const apiKey = trelloApiKeyInput.value.trim();
-        const token = trelloTokenInput.value.trim();
+        const token = currentToken();
         const boardId = trelloBoardIdInput.value.trim();
         if (apiKey && token && boardId) {
             await setDoc(trelloConfigDocRef, { apiKey, token, boardId });
@@ -174,6 +190,39 @@ export function initTrello(db, userId) {
             showTempMessage('Por favor, completa todos los campos.', 'warning');
         }
     };
+
+    if (disconnectTrelloBtn) {
+        disconnectTrelloBtn.onclick = async () => {
+            if (!await showCustomConfirm('¿Desconectar Trello? Se borra tu clave guardada en NeuroKit.')) return;
+            try {
+                await deleteDoc(trelloConfigDocRef);
+                trelloApiKeyInput.value = '';
+                trelloBoardIdInput.value = '';
+                boardUrl = '';
+                trelloStatusDiv.textContent = '❌ Trello no conectado';
+                trelloStatusDiv.className = 'status-indicator status-disconnected';
+                trelloSuccessMessage.style.display = 'none';
+                setTodayTrelloCards([]);
+                showTempMessage('Trello desconectado. Para revocar el acceso del todo, hacelo desde tu cuenta de Trello.', 'info');
+            } catch (error) {
+                console.error('Trello: Error al desconectar:', error);
+                showTempMessage('No se pudo desconectar. Probá de nuevo.', 'error');
+            }
+        };
+    }
+
+    const readOnlyTokenBtn = document.getElementById('trello-readonly-token-btn');
+    if (readOnlyTokenBtn) {
+        readOnlyTokenBtn.onclick = () => {
+            const apiKey = trelloApiKeyInput.value.trim();
+            if (!apiKey) {
+                showTempMessage('Primero completá la API Key de Trello.', 'warning');
+                return;
+            }
+            const params = new URLSearchParams({ expiration: 'never', scope: 'read', response_type: 'token', name: 'NeuroKit', key: apiKey });
+            window.open(`https://trello.com/1/authorize?${params.toString()}`, '_blank', 'noopener');
+        };
+    }
 
     testTrelloBtn.onclick = probarConexionTrello;
     configTrelloBtn.onclick = () => mostrarSeccion('config');

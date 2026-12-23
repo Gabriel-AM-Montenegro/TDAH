@@ -12,7 +12,7 @@ import {
     signInWithEmailAndPassword,
     getAdditionalUserInfo
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-import { auth, initialAuthToken, trackEvent } from './firebase.js';
+import { auth, db, initialAuthToken, trackEvent } from './firebase.js';
 import { cleanupListeners } from './listeners.js';
 import { showTempMessage, showCustomConfirm, mostrarSeccion } from './ui.js';
 import {
@@ -25,9 +25,12 @@ import {
 } from './features/calendar.js';
 import { resetTodayAgenda } from './features/today-agenda.js';
 import { resetNavFavorites } from './features/nav-favorites.js';
-import { restoreOutlookAccount, resetOutlookState } from './features/outlook-calendar.js';
+import { restoreOutlookAccount, resetOutlookState, forgetOutlookAccount } from './features/outlook-calendar.js';
+import { unlinkPushDevice } from './features/push.js';
 
 let isLoggingOut = false;
+// Usuario cuyos datos están cargados en esta página (null si ninguno).
+let sessionUid = null;
 
 // Recibe loadAllUserData como callback para evitar un import circular con main.js.
 export function initAuthStateListener(onLogin) {
@@ -40,6 +43,19 @@ export function initAuthStateListener(onLogin) {
         const authButtonsWrapper = document.querySelector('.auth-buttons-wrapper');
         const emailAuthFormEl = document.getElementById('email-auth-form');
         const userInfoArea = document.getElementById('user-info-area');
+
+        // La cuenta cargada se fue (logout acá o en otra pestaña) o cambió:
+        // recargar es lo único que garantiza que no queden timers, respuestas
+        // en vuelo ni datos en pantalla. Lo persistido se limpia aparte.
+        if (sessionUid && user?.uid !== sessionUid) {
+            if (!user) {
+                resetCalendarState();
+                resetNavFavorites();
+            }
+            location.reload();
+            return;
+        }
+        sessionUid = user?.uid ?? null;
 
         if (user) {
             if (userDisplayNameElement) {
@@ -55,8 +71,8 @@ export function initAuthStateListener(onLogin) {
             if (userInfoArea) userInfoArea.classList.remove('auth-options-visible');
 
             // Recuperar token de Calendar (si existe)
-            restoreCalendarToken();
-            restoreOutlookAccount();
+            restoreCalendarToken(user.uid);
+            restoreOutlookAccount(user.uid);
 
             if (!isLoggingOut) {
                 await onLogin(user.uid);
@@ -136,7 +152,7 @@ export function wireAuthButtons() {
             // OBTENER EL TOKEN DE ACCESO PARA CALENDAR
             const credential = GoogleAuthProvider.credentialFromResult(result);
             if (credential && credential.accessToken) {
-                setCalendarAccessToken(credential.accessToken);
+                setCalendarAccessToken(credential.accessToken, result.user.uid);
                 updateCalendarConnectionStatus(true);
                 loadCalendarEvents();
                 showTempMessage('Conectado a Google Calendar.', 'success');
@@ -248,6 +264,10 @@ export function wireAuthButtons() {
         logoutBtn.onclick = async () => {
             if (await showCustomConfirm("¿Cerrar sesión?")) {
                 isLoggingOut = true;
+                // Antes de perder la identidad: desvincular este dispositivo.
+                // Ninguna de las dos puede impedir que se cierre la sesión.
+                const uid = auth.currentUser?.uid;
+                await Promise.allSettled([unlinkPushDevice(db, uid), forgetOutlookAccount(uid)]);
                 await signOut(auth);
             }
         };

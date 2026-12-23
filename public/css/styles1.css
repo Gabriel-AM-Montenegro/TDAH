@@ -275,6 +275,7 @@ header p {
   gap: var(--spacing-sm);
 }
 
+#disconnect-trello-btn[hidden],
 .nav-favorites[hidden],
 .nav-group[hidden] {
   display: none;

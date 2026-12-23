@@ -73,22 +73,37 @@ async function loadAllUserData(currentUserId) {
         if (!clearDataBtn) return;
         clearDataBtn.onclick = async () => {
             if (await showCustomConfirm('¿Estás seguro? Se borrarán TODOS tus datos de esta app.')) {
-                const batch = writeBatch(db);
-                const collectionsToClear = [journalCollectionRef, checklistCollectionRef, habitsCollectionRef];
-                const docsToClear = [pomodoroSettingsDocRef, trelloConfigDocRef, userSettingsRef];
+                const userPath = ['artifacts', publicDataDocId, 'users', currentUserId];
+                const collectionsToClear = [
+                    journalCollectionRef, checklistCollectionRef, habitsCollectionRef,
+                    collection(db, ...userPath, 'ideas'),
+                    collection(db, ...userPath, 'pushTokens')
+                ];
+                const docsToClear = [
+                    pomodoroSettingsDocRef, trelloConfigDocRef, userSettingsRef,
+                    doc(db, ...userPath, 'breathingSettings', 'current'),
+                    doc(db, ...userPath, 'points', 'current')
+                ];
                 try {
+                    const refs = [...docsToClear];
                     for (const collRef of collectionsToClear) {
                         const snapshot = await getDocs(collRef);
-                        snapshot.forEach(doc => batch.delete(doc.ref));
+                        snapshot.forEach(d => refs.push(d.ref));
                     }
-                    docsToClear.forEach(docRef => batch.delete(docRef));
-                    await batch.commit();
+                    // Sin esto, el Pomodoro vuelve a crear su documento apenas se borra.
+                    cleanupListeners();
+                    // Un lote admite hasta 500 operaciones.
+                    for (let i = 0; i < refs.length; i += 500) {
+                        const batch = writeBatch(db);
+                        refs.slice(i, i + 500).forEach(ref => batch.delete(ref));
+                        await batch.commit();
+                    }
                     showTempMessage('Datos limpiados. La página se recargará.', 'info');
-                    setTimeout(() => location.reload(), 2000);
                 } catch (error) {
                     console.error("Error al limpiar datos:", error);
                     showTempMessage('No se pudieron borrar los datos. Probá de nuevo.', 'error');
                 }
+                setTimeout(() => location.reload(), 2000);
             }
         }
     })();
